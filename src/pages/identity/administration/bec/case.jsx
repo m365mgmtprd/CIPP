@@ -16,7 +16,13 @@ import { CippBecTimelineEvaluator } from '../../../../components/CippComponents/
 import { CippBecRemediationHistory } from '../../../../components/CippComponents/CippBecRemediationHistory'
 import { CippApiResults } from '../../../../components/CippComponents/CippApiResults'
 import CippButtonCard from '../../../../components/CippCards/CippButtonCard'
-import { becGroupFlagged, BEC_GROUPS } from '../../../../utils/bec-objectives'
+import {
+  becGroupFlagged,
+  becWindowRequest,
+  BEC_GROUPS,
+  BEC_WINDOW_CUSTOM,
+} from '../../../../utils/bec-objectives'
+import { isMultiTenant } from '../../../../utils/tenant-selection'
 
 // The purpose-built case/remediation workspace. Data contract is unchanged: it polls execBECCheck
 // by GUID, shows the async run progress while it runs, and renders the completed results grouped by
@@ -50,7 +56,7 @@ const Page = () => {
       tenantFilter: tenant,
     },
     queryKey: `BECCaseUser-${tenant}-${userId}`,
-    waiting: ready && tenant !== 'AllTenants',
+    waiting: ready && !isMultiTenant(tenant),
   })
 
   const runsCall = ApiGetCall({
@@ -133,7 +139,16 @@ const Page = () => {
   const startRunCall = ApiPostCall({
     relatedQueryKeys: [`ListBECReports-${tenant}-${userId}`],
   })
-  const startRun = () => {
+  // How far back the next run looks ({ value, start, end }, see CippBecWindowSelect); picked on the
+  // card before starting.
+  const [nextWindow, setNextWindow] = useState({ value: '' })
+  const startRun = (
+    windowFields = becWindowRequest(
+      nextWindow.value,
+      nextWindow.start,
+      nextWindow.end
+    )
+  ) => {
     startRunCall.mutate(
       {
         url: '/api/execBECCheck',
@@ -141,6 +156,7 @@ const Page = () => {
           tenantFilter: tenant,
           userid: userId,
           userName: userRequest.data?.Results?.[0]?.userPrincipalName,
+          ...(windowFields ?? {}),
         },
       },
       {
@@ -164,8 +180,32 @@ const Page = () => {
       !startRunCall.isPending
     ) {
       autoStartedRef.current = true
-      startRun()
-      const { start, ...rest } = router.query
+      // the hub's drawer passes the window it was given (the request fields) along with the user
+      const {
+        start,
+        windowDays,
+        windowHours,
+        windowStart,
+        windowEnd,
+        ...rest
+      } = router.query
+      const toSeconds = (iso) =>
+        iso ? Math.floor(new Date(iso).getTime() / 1000) || null : null
+      setNextWindow(
+        windowStart
+          ? {
+              value: BEC_WINDOW_CUSTOM,
+              start: toSeconds(windowStart),
+              end: toSeconds(windowEnd),
+            }
+          : { value: windowHours ? `${windowHours}h` : windowDays || '' }
+      )
+      startRun({
+        ...(windowDays ? { windowDays: Number(windowDays) } : {}),
+        ...(windowHours ? { windowHours: Number(windowHours) } : {}),
+        ...(windowStart ? { windowStart } : {}),
+        ...(windowEnd ? { windowEnd } : {}),
+      })
       router.replace({ pathname: router.pathname, query: rest }, undefined, {
         shallow: true,
       })
@@ -281,10 +321,8 @@ const Page = () => {
         <Stack
           direction="row"
           spacing={1}
-          alignItems="center"
-          justifyContent="space-between"
-          flexWrap="wrap"
           useFlexGap
+          sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}
         >
           <Link
             component={NextLink}
@@ -307,10 +345,13 @@ const Page = () => {
             becData={becData}
             tenantFilter={tenant}
             caseId={becData?.CaseId || activeCaseId}
-            onStartNew={startRun}
+            onStartNew={() => startRun()}
             startPending={startRunCall.isPending}
+            runWindow={nextWindow}
+            onRunWindowChange={setNextWindow}
             onJumpToGroup={jumpToGroup}
             caseSelector={caseSelector}
+            relatedQueryKeys={[`ListBECReports-${tenant}-${userId}`]}
           />
         ) : (
           <CippBecRunStatusCard
@@ -321,8 +362,10 @@ const Page = () => {
             caseId={activeCaseId}
             poll={poll}
             becData={becData}
-            onStart={startRun}
+            onStart={() => startRun()}
             startPending={startRunCall.isPending}
+            runWindow={nextWindow}
+            onRunWindowChange={setNextWindow}
           />
         )}
         <CippApiResults apiObject={startRunCall} errorsOnly={true} />
@@ -349,7 +392,14 @@ const Page = () => {
           />
         )}
 
-        {becData && <CippBecRemediationHistory becData={becData} />}
+        {becData && (
+          <CippBecRemediationHistory
+            becData={becData}
+            tenantFilter={tenant}
+            userPrincipalName={userData?.userPrincipalName}
+            relatedQueryKeys={[`ListBECReports-${tenant}-${userId}`]}
+          />
+        )}
         {runState === 'waiting' && (
           <CippBecRemediationHistory
             becData={{ Run: { Containment: poll?.Containment } }}
@@ -379,6 +429,6 @@ const Page = () => {
   )
 }
 
-Page.getLayout = (page) => <DashboardLayout>{page}</DashboardLayout>
+Page.getLayout = (page) => <DashboardLayout usesTenant={false}>{page}</DashboardLayout>
 
 export default Page

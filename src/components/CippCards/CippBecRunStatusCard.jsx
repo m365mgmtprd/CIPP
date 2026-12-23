@@ -14,6 +14,8 @@ import ReactTimeAgo from 'react-time-ago'
 import CippButtonCard from './CippButtonCard'
 import { CippJobProgress } from '../CippComponents/CippJobProgress'
 import { CippBecContainmentDrawer } from '../CippComponents/CippBecContainmentDrawer'
+import { CippBecWindowSelect } from '../CippComponents/CippBecWindowSelect'
+import { becWindowRequest } from '../../utils/bec-objectives'
 
 const toDate = (value) => {
   if (!value) return null
@@ -42,6 +44,8 @@ export const CippBecRunStatusCard = ({
   poll,
   onStart,
   startPending = false,
+  runWindow,
+  onRunWindowChange,
 }) => {
   const progress = poll?.Progress
   const steps = Array.isArray(progress?.Steps) ? progress.Steps : []
@@ -53,6 +57,11 @@ export const CippBecRunStatusCard = ({
   const requestedAt = toDate(poll?.RequestedAt)
   const startedAt = toDate(poll?.StartedAt)
   const busy = state === 'waiting' || state === 'loading' || startPending
+  // a custom range cannot start until it has a start
+  const windowReady =
+    !onRunWindowChange ||
+    becWindowRequest(runWindow?.value, runWindow?.start, runWindow?.end) !==
+      null
 
   let statusChip = null
   if (state === 'loading') {
@@ -80,25 +89,22 @@ export const CippBecRunStatusCard = ({
     statusChip = <Chip size="small" color="error" label="Failed" />
   }
 
-  const startButton = (
-    <Button
-      variant="contained"
-      size="small"
-      onClick={() => onStart()}
-      disabled={busy}
-      startIcon={
-        <SvgIcon fontSize="small">
-          <CippIcons.TravelExplore />
-        </SvgIcon>
-      }
-    >
-      {state === 'error' ? 'Run a new investigation' : 'Run investigation'}
-    </Button>
-  )
-  const cardButtons =
-    state === 'waiting' && caseId ? (
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-        {startButton}
+  // The window is picked before the run starts; it is read-only once the run is queued.
+  const buttons = (
+    <>
+      <Button
+        variant="contained"
+        onClick={() => onStart()}
+        disabled={busy || !windowReady}
+        startIcon={
+          <SvgIcon fontSize="small">
+            <CippIcons.TravelExplore />
+          </SvgIcon>
+        }
+      >
+        {state === 'error' ? 'Run a new investigation' : 'Run investigation'}
+      </Button>
+      {state === 'waiting' && caseId && (
         <CippBecContainmentDrawer
           userPrincipalName={userPrincipalName}
           userId={userId}
@@ -106,10 +112,27 @@ export const CippBecRunStatusCard = ({
           caseId={caseId}
           buttonText="Contain user"
         />
-      </Stack>
-    ) : (
-      startButton
-    )
+      )}
+    </>
+  )
+  const cardButtons = onRunWindowChange ? (
+    <CippBecWindowSelect
+      value={runWindow}
+      onChange={onRunWindowChange}
+      disabled={busy}
+    >
+      {buttons}
+    </CippBecWindowSelect>
+  ) : (
+    <Stack
+      direction="row"
+      spacing={1}
+      useFlexGap
+      sx={{ alignItems: 'center', flexWrap: 'wrap' }}
+    >
+      {buttons}
+    </Stack>
+  )
 
   return (
     <CippButtonCard
@@ -128,9 +151,8 @@ export const CippBecRunStatusCard = ({
           <Stack
             direction="row"
             spacing={1}
-            alignItems="center"
-            flexWrap="wrap"
             useFlexGap
+            sx={{ alignItems: 'center', flexWrap: 'wrap' }}
           >
             {statusChip}
             {caseId && (
@@ -143,7 +165,7 @@ export const CippBecRunStatusCard = ({
       isFetching={false}
     >
       {state === 'loading' && (
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <CircularProgress size={16} />
           <Typography variant="body2">
             Loading the user&apos;s runs...

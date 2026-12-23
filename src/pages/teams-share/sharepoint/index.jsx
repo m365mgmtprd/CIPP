@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Layout as DashboardLayout } from '../../../layouts/index'
 import { CippIcons } from '../../../utils/icon-registry'
 import { CippTablePage } from '../../../components/CippComponents/CippTablePage.jsx'
@@ -18,6 +20,7 @@ import { CippLibraryPermissionsDialog } from '../../../components/CippComponents
 import { CippCheckUserAccessDialog } from '../../../components/CippComponents/CippCheckUserAccessDialog'
 import { CippSharePointQuotaCard } from '../../../components/CippCards/CippSharePointQuotaCard'
 import { CippSharePointVersionCleanupFields } from '../../../components/CippComponents/CippSharePointVersionCleanupFields'
+import { tenantScope } from '../../../utils/tenant-selection'
 import {
   CippAnonymizedReportAlert,
   isReportAnonymized,
@@ -118,7 +121,7 @@ const VersionCleanupStatusModal = ({ row, tenantFilter, drawerVisible, setDrawer
   const statusApi = ApiGetCall({
     url: '/api/ListSPOVersionCleanup',
     data: {
-      tenantFilter: siteRow?.Tenant ?? tenantFilter,
+      ...tenantScope(siteRow?.Tenant ?? tenantFilter),
       SiteUrl: siteUrl,
     },
     queryKey: `SPOVersionCleanupStatus-${siteUrl}`,
@@ -152,10 +155,14 @@ const Page = () => {
     'Sharepoint.SiteRecycleBin.Read',
     'Sharepoint.SiteRecycleBin.ReadWrite',
   ])
+  const queryClient = useQueryClient()
+  const [refreshCount, setRefreshCount] = useState(0)
   const reportDB = useCippReportDB({
     apiUrl: '/api/ListSites?type=SharePointSiteUsage',
     queryKey: 'ListSites-SharePointSiteUsage',
-    cacheName: 'SharePointSiteUsage',
+    // The table reads SharePointSiteUsage, the storage bar SharePointUsageReport.
+    cacheName: ['SharePointSiteUsage', 'SharePointUsageReport'],
+    onSyncComplete: () => setRefreshCount((count) => count + 1),
     syncTitle: 'Sync SharePoint Sites Report',
     syncData: { Types: 'SharePointSiteUsage' },
     allowToggle: true,
@@ -192,6 +199,13 @@ const Page = () => {
           site?.lastActivityDate == null
       ),
   })
+
+  // The table's refresh button only reloads the table, so it is routed through here to reload
+  // the storage bar as well. Resetting (not refetching) keeps the page-by-page reload.
+  const refreshAll = () => {
+    setRefreshCount((count) => count + 1)
+    queryClient.resetQueries({ queryKey: [reportDB.resolvedQueryKey], exact: true })
+  }
 
   const actions = [
     {
@@ -278,7 +292,7 @@ const Page = () => {
               data: {
                 SiteId: siteRow?.siteId,
                 SiteUrl: siteRow?.webUrl,
-                tenantFilter: siteRow?.Tenant ?? tenantFilter,
+                ...tenantScope(siteRow?.Tenant ?? tenantFilter),
               },
               queryKey: `SiteMembersPicker-${siteRow?.siteId}`,
               dataKey: 'Results',
@@ -335,7 +349,7 @@ const Page = () => {
               data: {
                 SiteId: siteRow?.siteId,
                 SiteUrl: siteRow?.webUrl,
-                tenantFilter: siteRow?.Tenant ?? tenantFilter,
+                ...tenantScope(siteRow?.Tenant ?? tenantFilter),
               },
               queryKey: `SiteMembersPicker-${siteRow?.siteId}`,
               dataKey: 'Results',
@@ -406,7 +420,7 @@ const Page = () => {
         const formatRow = (siteRow) => {
           const isGroupSite = siteRow?.rootWebTemplate === 'Group'
           const payload = {
-            tenantFilter: siteRow.Tenant ?? tenantFilter,
+            ...tenantScope(siteRow.Tenant ?? tenantFilter),
             SiteUrl: siteRow.webUrl,
             SharingCapability: v(formData.SharingCapability),
             DefaultSharingLinkType: v(formData.DefaultSharingLinkType),
@@ -573,6 +587,7 @@ const Page = () => {
       url: '/api/DeleteSharepointSite',
       data: {
         SiteId: 'siteId',
+        SiteUrl: 'webUrl',
       },
       confirmText:
         'Are you sure you want to delete this SharePoint site? Deleted sites can be restored from the Deleted Sites page for 93 days.',
@@ -624,7 +639,7 @@ const Page = () => {
       },
       customDataformatter: (row, action, formData) => {
         const formatRow = (singleRow) => ({
-          tenantFilter: singleRow.Tenant ?? tenantFilter,
+          ...tenantScope(singleRow.Tenant ?? tenantFilter),
           SiteUrl: singleRow.webUrl,
           BatchDeleteMode: parseInt(formData.BatchDeleteMode, 10),
           DeleteOlderThanDays:
@@ -686,7 +701,7 @@ const Page = () => {
           data: {
             SiteId: row.siteId,
             SiteUrl: row.webUrl,
-            tenantFilter: tenantFilter,
+            ...tenantScope(tenantFilter),
           },
           dataKey: 'Results',
         }}
@@ -783,9 +798,10 @@ const Page = () => {
         subTables={librarySubTables}
         cardButton={pageActions}
         dataSourceControls={reportDB.controls}
+        refreshFunction={refreshAll}
         tableFilter={
           <>
-            <CippSharePointQuotaCard />
+            <CippSharePointQuotaCard live={!reportDB.useReportDB} refreshCount={refreshCount} />
             <CippAnonymizedReportAlert show={anonymizedReport}>
               Site owner names in this report are pseudo-anonymised because Microsoft 365 report
               anonymization is enabled for this tenant. Re-sync the SharePoint Sites report after
@@ -806,6 +822,6 @@ const Page = () => {
   )
 }
 
-Page.getLayout = (page) => <DashboardLayout allTenantsSupport={true}>{page}</DashboardLayout>
+Page.getLayout = (page) => <DashboardLayout tenantGroupSupport={true} allTenantsSupport={true}>{page}</DashboardLayout>
 
 export default Page
